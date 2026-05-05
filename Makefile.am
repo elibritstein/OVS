@@ -86,13 +86,10 @@ EXTRA_DIST = \
 	.ci/linux-prepare.sh \
 	.ci/osx-build.sh \
 	.ci/osx-prepare.sh \
-	.ci/windows-build.sh \
-	.ci/windows-prepare.sh \
 	.editorconfig \
 	.github/workflows/build-and-test.yml \
 	.github/workflows/freebsd.yml \
 	.readthedocs.yaml \
-	appveyor.yml \
 	boot.sh \
 	poc/builders/Vagrantfile \
 	poc/playbook-centos-builder.yml \
