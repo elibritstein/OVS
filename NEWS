@@ -6,6 +6,9 @@ v3.7.2 - xx xxx xxxx
        wasting resources on unused devices. This breaks DPDK netdev ports
        using the "class=eth,mac=" syntax (though it can be restored via the
        'dpdk-probe-at-init' config option, see ovs-vswitchd.conf.db(5)).
+   - Windows:
+     * The previously deprecated Windows kernel datapath implementation is
+       now fully removed.
 
 v3.7.1 - 31 Mar 2026
 --------------------
