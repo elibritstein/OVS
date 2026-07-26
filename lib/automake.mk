@@ -126,8 +126,6 @@ lib_libopenvswitchutils_la_SOURCES = \
 	lib/ovsdb-types.h \
 	lib/perf-counter.h \
 	lib/perf-counter.c \
-	lib/stopwatch.h \
-	lib/stopwatch.c \
 	lib/poll-loop.c \
 	lib/process.c \
 	lib/process.h \
@@ -138,6 +136,8 @@ lib_libopenvswitchutils_la_SOURCES = \
 	lib/rculist.h \
 	lib/reconnect.c \
 	lib/reconnect.h \
+	lib/refmap.c \
+	lib/refmap.h \
 	lib/sat-math.h \
 	lib/seq.c \
 	lib/seq.h \
@@ -156,6 +156,8 @@ lib_libopenvswitchutils_la_SOURCES = \
 	lib/sort.h \
 	lib/sset.c \
 	lib/sset.h \
+	lib/stopwatch.c \
+	lib/stopwatch.h \
 	lib/stream-fd.c \
 	lib/stream-fd.h \
 	lib/stream-provider.h \
