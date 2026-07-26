@@ -43,6 +43,7 @@ Installation from Source
    netbsd
    windows
    userspace
+   doca
    dpdk
    afxdp
 
