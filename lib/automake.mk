@@ -350,6 +350,8 @@ lib_libopenvswitch_la_SOURCES = \
 	lib/ofp-util.c \
 	lib/ofp-version-opt.h \
 	lib/ofp-version-opt.c \
+	lib/ovs-doca.c \
+	lib/ovs-doca.h \
 	lib/ovs-lldp.c \
 	lib/ovs-lldp.h \
 	lib/ovs-router.h \
