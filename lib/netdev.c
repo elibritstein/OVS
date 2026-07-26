@@ -312,7 +312,8 @@ netdev_vport_type_from_name(const char *name)
 
 /* Check that the network device name is not the same as any of the registered
  * vport providers' dpif_port name (dpif_port is NULL if the vport provider
- * does not define it) or the datapath internal port name (e.g. ovs-system).
+ * does not define it), the datapath internal port name (e.g. ovs-system), or
+ * a DOCA shadow port ("doca-<interface>").
  *
  * Returns true if there is a name conflict, false otherwise. */
 bool
@@ -320,6 +321,10 @@ netdev_is_reserved_name(const char *name)
     OVS_EXCLUDED(netdev_mutex)
 {
     netdev_initialize();
+
+    if (!strncmp(name, "doca-", strlen("doca-"))) {
+        return true;
+    }
 
     struct netdev_registered_class *rc;
     CMAP_FOR_EACH (rc, cmap_node, &netdev_classes) {
@@ -1060,6 +1065,10 @@ netdev_mtu_user_config(struct netdev *netdev, bool user_config)
     if (netdev->mtu_user_config != user_config) {
         netdev_change_seq_changed(netdev);
         netdev->mtu_user_config = user_config;
+        /* A provider can derive the MTU it applies from this state, and
+         * nothing else signals that the user took the MTU of 'netdev' over or
+         * handed it back.  Let it re-evaluate. */
+        netdev_request_reconfigure(netdev);
     }
 }
 
