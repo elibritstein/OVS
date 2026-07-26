@@ -106,6 +106,8 @@ struct netdev_dpdk_sw_stats {
     uint64_t rx_qos_drops;
     /* Packet drops in HWOL processing. */
     uint64_t tx_invalid_hwol_drops;
+    /* Received packet length greater than device MTU. */
+    uint64_t rx_mtu_exceeded_drops;
 };
 
 struct netdev_dpdk_common {
