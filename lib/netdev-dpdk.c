@@ -99,11 +99,7 @@ static bool vhost_postcopy_enabled = false; /* Status of vHost POSTCOPY
 #define OVS_VHOST_QUEUE_DISABLED    (-2) /* Queue was disabled by guest and not
                                           * yet mapped to another queue. */
 
-#define DPDK_ETH_PORT_ID_INVALID    RTE_MAX_ETHPORTS
-
-/* DPDK library uses uint16_t for port_id. */
-typedef uint16_t dpdk_port_t;
-#define DPDK_PORT_ID_FMT "%"PRIu16
+#include "netdev-dpdk-eth.h"
 
 /* Minimum amount of vhost tx retries, effectively a disable. */
 #define VHOST_ENQ_RETRY_MIN 0
@@ -165,20 +161,6 @@ struct ovs_mutex dpdk_vhost_mutex = OVS_MUTEX_INITIALIZER;
 static struct ovs_list dpdk_vhost_list OVS_GUARDED_BY(dpdk_vhost_mutex)
     = OVS_LIST_INITIALIZER(&dpdk_vhost_list);
 
-/* There should be one 'struct dpdk_tx_queue' created for
- * each netdev tx queue. */
-struct dpdk_tx_queue {
-    /* Padding to make dpdk_tx_queue exactly one cache line long. */
-    PADDED_MEMBERS(CACHE_LINE_SIZE,
-        /* Protects the members and the NIC queue from concurrent access.
-         * It is used only if the queue is shared among different pmd threads
-         * (see 'concurrent_txq'). */
-        rte_spinlock_t tx_lock;
-        /* Mapping of configured vhost-user queue to enabled by guest. */
-        int map;
-    );
-};
-
 enum dpdk_rx_steer_flags {
     DPDK_RX_STEER_LACP = 1 << 0,
 };
@@ -215,73 +197,6 @@ enum dpdk_rx_steer_flags {
  *  'common' should be used instead of 'dev->common', where 'common'
  *  was already defined.
  */
-
-struct netdev_dpdk_eth {
-    PADDED_MEMBERS(CACHE_LINE_SIZE,
-        dpdk_port_t port_id;
-
-        /* No datapath fields below for this block. */
-
-        int link_reset_cnt;
-        /* User input for n_rxq (see dpdk_set_rxq_config). */
-        int user_n_rxq;
-        int requested_rxq_size;
-        int requested_txq_size;
-        /* Number of rx/tx descriptors for physical devices */
-        int rxq_size;
-        int txq_size;
-        int rte_xstats_names_size;
-        int rte_xstats_ids_size;
-        /* If true, device was attached by rte_eth_dev_attach(). */
-        bool attached;
-        /* If true, rte_eth_dev_start() was successfully called. */
-        bool started;
-        /* If true, this is a port representor. */
-        bool is_representor;
-        /* Ensures that Rx metadata delivery is configured only once. */
-        bool rx_metadata_delivery_configured;
-        /* Properties for link state change detection mode.
-         * If lsc_interrupt_mode is set to false, poll mode is used,
-         * otherwise interrupt mode is used. */
-        bool requested_lsc_interrupt_mode;
-        bool lsc_interrupt_mode;
-        /* VF configuration. */
-        struct eth_addr requested_hwaddr;
-    );
-
-    struct netdev_dpdk_common common;
-
-    /* No datapath fields below for the rest of the structure. */
-
-    struct ovs_mutex mutex OVS_ACQ_AFTER(dpdk_eth_mutex);
-    /* In dpdk_eth_list. */
-    struct ovs_list list_node OVS_GUARDED_BY(dpdk_eth_mutex);
-
-    /* Device arguments for dpdk ports. */
-    char *devargs;
-
-    struct rte_eth_link link;
-
-    /* Requested rx queue steering flags,
-     * from the enum set 'dpdk_rx_steer_flags'. */
-    uint64_t requested_rx_steer_flags;
-    uint64_t rx_steer_flags;
-    size_t rx_steer_flows_num;
-    struct rte_flow **rx_steer_flows;
-
-    /* Names of all XSTATS counters */
-    struct rte_eth_xstat_name *rte_xstats_names;
-    uint64_t *rte_xstats_ids;
-
-    /* DPDK-ETH Flow control */
-    struct rte_eth_fc_conf fc_conf;
-};
-
-static struct netdev_dpdk_eth *
-netdev_dpdk_eth_cast(const struct netdev *netdev)
-{
-    return CONTAINER_OF(netdev, struct netdev_dpdk_eth, common.up);
-}
 
 struct netdev_dpdk_vhost {
     PADDED_MEMBERS(CACHE_LINE_SIZE,
@@ -1952,68 +1867,6 @@ netdev_dpdk_vhost_rxq_dealloc(struct netdev_rxq *rxq)
     rte_free(rxq);
 }
 
-static inline void
-netdev_dpdk_batch_init_packet_fields(struct dp_packet_batch *batch)
-{
-    struct dp_packet *packet;
-
-    DP_PACKET_BATCH_FOR_EACH (i, packet, batch) {
-        /* Datapath does not support multi-segment buffers. */
-        ovs_assert(packet->mbuf.nb_segs == 1);
-
-        dp_packet_reset_cutlen(packet);
-        packet->packet_type = htonl(PT_ETH);
-        packet->has_hash = !!(packet->mbuf.ol_flags & RTE_MBUF_F_RX_RSS_HASH);
-        packet->has_mark = !!(packet->mbuf.ol_flags & RTE_MBUF_F_RX_FDIR_ID);
-        packet->offloads =
-            packet->mbuf.ol_flags & (RTE_MBUF_F_RX_IP_CKSUM_BAD
-                                     | RTE_MBUF_F_RX_IP_CKSUM_GOOD
-                                     | RTE_MBUF_F_RX_L4_CKSUM_BAD
-                                     | RTE_MBUF_F_RX_L4_CKSUM_GOOD);
-    }
-}
-
-/* Tries to transmit 'pkts' to txq 'qid' of device 'dev'.  Takes ownership of
- * 'pkts', even in case of failure.
- *
- * Returns the number of packets that weren't transmitted. */
-static inline int
-netdev_dpdk_eth_tx_burst(struct netdev_dpdk_eth *dev, int qid,
-                         struct rte_mbuf **pkts, int cnt)
-{
-    struct netdev *netdev = &dev->common.up;
-    uint32_t nb_tx = 0;
-    uint16_t nb_tx_prep = cnt;
-
-    nb_tx_prep = rte_eth_tx_prepare(dev->port_id, qid, pkts, cnt);
-    if (nb_tx_prep != cnt) {
-        VLOG_WARN_RL(&rl, "%s: Output batch contains invalid packets. "
-                     "Only %u/%u are valid: %s", netdev_get_name(netdev),
-                     nb_tx_prep, cnt, rte_strerror(rte_errno));
-        netdev_dpdk_mbuf_dump(netdev_get_name(netdev),
-                              "First invalid packet", pkts[nb_tx_prep]);
-    }
-
-    while (nb_tx != nb_tx_prep) {
-        uint32_t ret;
-
-        ret = rte_eth_tx_burst(dev->port_id, qid, pkts + nb_tx,
-                               nb_tx_prep - nb_tx);
-        if (!ret) {
-            break;
-        }
-
-        nb_tx += ret;
-    }
-
-    if (OVS_UNLIKELY(nb_tx != cnt)) {
-        /* Free buffers, which we couldn't transmit. */
-        rte_pktmbuf_free_bulk(&pkts[nb_tx], cnt - nb_tx);
-    }
-
-    return cnt - nb_tx;
-}
-
 static bool
 is_vhost_running(struct netdev_dpdk_vhost *dev)
 {
@@ -2096,17 +1949,13 @@ netdev_dpdk_eth_rxq_recv(struct netdev_rxq *rxq, struct dp_packet_batch *batch,
     struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(rxq->netdev);
     struct netdev_rxq_dpdk *rx = netdev_rxq_dpdk_cast(rxq);
     struct netdev_dpdk_common *common = &dev->common;
-    struct dpdk_qos_ingress_policer *policer;
     int nb_rx;
-    int dropped = 0;
 
     if (OVS_UNLIKELY(!(common->flags & NETDEV_UP))) {
         return EAGAIN;
     }
 
-    nb_rx = rte_eth_rx_burst(rx->port_id, rxq->queue_id,
-                             (struct rte_mbuf **) batch->packets,
-                             NETDEV_MAX_BURST);
+    nb_rx = netdev_dpdk_eth_rx_burst(dev, rxq->queue_id, batch);
     if (!nb_rx) {
         return EAGAIN;
     }
@@ -2118,28 +1967,6 @@ netdev_dpdk_eth_rxq_recv(struct netdev_rxq *rxq, struct dp_packet_batch *batch,
             *qfill = 0;
         }
     }
-
-    policer = ovsrcu_get(struct dpdk_qos_ingress_policer *,
-                         &common->ingress_policer);
-    if (policer) {
-        dropped = nb_rx;
-        nb_rx =
-            dpdk_qos_ingress_policer_run(policer,
-                                         (struct rte_mbuf **) batch->packets,
-                                         nb_rx, true);
-        dropped -= nb_rx;
-    }
-
-    /* Update stats to reflect dropped packets */
-    if (OVS_UNLIKELY(dropped)) {
-        rte_spinlock_lock(&common->stats_lock);
-        common->stats.rx_dropped += dropped;
-        common->sw_stats->rx_qos_drops += dropped;
-        rte_spinlock_unlock(&common->stats_lock);
-    }
-
-    batch->count = nb_rx;
-    netdev_dpdk_batch_init_packet_fields(batch);
 
     return 0;
 }
