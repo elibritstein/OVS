@@ -969,7 +969,7 @@ netdev_dpdk_vhost_client_construct(struct netdev *netdev)
     return err;
 }
 
-static int
+int
 netdev_dpdk_eth_construct(struct netdev *netdev)
 {
     struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(netdev);
@@ -1006,7 +1006,7 @@ netdev_dpdk_eth_construct(struct netdev *netdev)
 
 static void dpdk_rx_steer_unconfigure(struct netdev_dpdk_eth *);
 
-static void
+void
 netdev_dpdk_eth_destruct(struct netdev *netdev)
 {
     struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(netdev);
@@ -1583,7 +1583,7 @@ dpdk_set_rx_steer_config(struct netdev *netdev, struct netdev_dpdk_eth *dev,
     }
 }
 
-static int
+int
 netdev_dpdk_eth_set_config(struct netdev *netdev, const struct smap *args,
                            char **errp)
 {
@@ -1824,7 +1824,7 @@ netdev_dpdk_vhost_client_set_config(struct netdev *netdev,
 }
 
 /* Sets the number of tx queues for the dpdk interface. */
-static int
+int
 netdev_dpdk_eth_set_tx_multiq(struct netdev *netdev, unsigned int n_txq)
 {
     struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(netdev);
@@ -2224,7 +2224,7 @@ netdev_dpdk_vhost_set_etheraddr(struct netdev *netdev,
     return 0;
 }
 
-static int
+int
 netdev_dpdk_eth_get_etheraddr(const struct netdev *netdev,
                               struct eth_addr *mac)
 {
@@ -2252,7 +2252,7 @@ netdev_dpdk_vhost_get_etheraddr(const struct netdev *netdev,
     return 0;
 }
 
-static int
+int
 netdev_dpdk_eth_get_mtu(const struct netdev *netdev, int *mtup)
 {
     struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(netdev);
@@ -2278,7 +2278,7 @@ netdev_dpdk_vhost_get_mtu(const struct netdev *netdev, int *mtup)
     return 0;
 }
 
-static int
+int
 netdev_dpdk_eth_set_mtu(struct netdev *netdev, int mtu)
 {
     struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(netdev);
@@ -2651,9 +2651,6 @@ netdev_dpdk_convert_xstats(struct netdev_stats *stats,
 }
 
 static int
-netdev_dpdk_eth_get_carrier(const struct netdev *netdev, bool *carrier);
-
-static int
 netdev_dpdk_eth_get_stats(const struct netdev *netdev,
                           struct netdev_stats *stats)
 {
@@ -2734,7 +2731,7 @@ out:
     return 0;
 }
 
-static int
+int
 netdev_dpdk_eth_get_custom_stats(const struct netdev *netdev,
                                  struct netdev_custom_stats *custom_stats)
 {
@@ -2785,7 +2782,7 @@ netdev_dpdk_eth_get_custom_stats(const struct netdev *netdev,
     return 0;
 }
 
-static int
+int
 netdev_dpdk_eth_get_features(const struct netdev *netdev,
                              enum netdev_features *current,
                              enum netdev_features *advertised,
@@ -2850,7 +2847,7 @@ netdev_dpdk_eth_get_features(const struct netdev *netdev,
     return 0;
 }
 
-static int
+int
 netdev_dpdk_eth_get_speed(const struct netdev *netdev, uint32_t *current,
                           uint32_t *max)
 {
@@ -2909,7 +2906,7 @@ out:
     return 0;
 }
 
-static int
+int
 netdev_dpdk_eth_get_duplex(const struct netdev *netdev, bool *full_duplex)
 {
     struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(netdev);
@@ -2960,7 +2957,7 @@ netdev_dpdk_vhost_set_policing(struct netdev *netdev, uint32_t policer_rate,
     return ret;
 }
 
-static int
+int
 netdev_dpdk_eth_get_ifindex(const struct netdev *netdev)
 {
     struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(netdev);
@@ -2988,7 +2985,7 @@ netdev_dpdk_vhost_get_ifindex(const struct netdev *netdev)
     return ifindex;
 }
 
-static int
+int
 netdev_dpdk_eth_get_numa_id(const struct netdev *netdev)
 {
     struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(netdev);
@@ -3004,7 +3001,7 @@ netdev_dpdk_vhost_get_numa_id(const struct netdev *netdev)
     return netdev_dpdk_common_get_numa_id(&dev->common);
 }
 
-static int
+int
 netdev_dpdk_eth_get_carrier(const struct netdev *netdev, bool *carrier)
 {
     struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(netdev);
@@ -3036,7 +3033,7 @@ netdev_dpdk_vhost_get_carrier(const struct netdev *netdev, bool *carrier)
     return 0;
 }
 
-static long long int
+long long int
 netdev_dpdk_eth_get_carrier_resets(const struct netdev *netdev)
 {
     struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(netdev);
@@ -3259,7 +3256,7 @@ netdev_dpdk_link_speed_to_str__(uint32_t link_speed)
     }
 }
 
-static int
+int
 netdev_dpdk_eth_get_status(const struct netdev *netdev, struct smap *args)
 {
     struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(netdev);
@@ -4610,7 +4607,7 @@ netdev_dpdk_eth_reconfigure_needed(struct netdev *netdev)
     return needed;
 }
 
-static int
+int
 netdev_dpdk_eth_reconfigure(struct netdev *netdev)
 {
     struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(netdev);

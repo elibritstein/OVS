@@ -104,6 +104,33 @@ netdev_dpdk_eth_cast(const struct netdev *netdev)
 void netdev_dpdk_eth_set_no_queues(struct netdev *);
 bool netdev_dpdk_eth_reconfigure_needed(struct netdev *);
 
+/* Ethernet netdev class operations, for netdev classes that embed a
+ * 'struct netdev_dpdk_eth'. */
+int netdev_dpdk_eth_construct(struct netdev *);
+void netdev_dpdk_eth_destruct(struct netdev *);
+int netdev_dpdk_eth_set_config(struct netdev *, const struct smap *args,
+                               char **errp);
+int netdev_dpdk_eth_set_tx_multiq(struct netdev *, unsigned int n_txq);
+int netdev_dpdk_eth_reconfigure(struct netdev *);
+int netdev_dpdk_eth_get_numa_id(const struct netdev *);
+int netdev_dpdk_eth_get_etheraddr(const struct netdev *, struct eth_addr *);
+int netdev_dpdk_eth_get_mtu(const struct netdev *, int *mtup);
+int netdev_dpdk_eth_set_mtu(struct netdev *, int mtu);
+int netdev_dpdk_eth_get_ifindex(const struct netdev *);
+int netdev_dpdk_eth_get_carrier(const struct netdev *, bool *carrier);
+long long int netdev_dpdk_eth_get_carrier_resets(const struct netdev *);
+int netdev_dpdk_eth_get_custom_stats(const struct netdev *,
+                                     struct netdev_custom_stats *);
+int netdev_dpdk_eth_get_features(const struct netdev *,
+                                 enum netdev_features *current,
+                                 enum netdev_features *advertised,
+                                 enum netdev_features *supported,
+                                 enum netdev_features *peer);
+int netdev_dpdk_eth_get_speed(const struct netdev *, uint32_t *current,
+                              uint32_t *max);
+int netdev_dpdk_eth_get_duplex(const struct netdev *, bool *full_duplex);
+int netdev_dpdk_eth_get_status(const struct netdev *, struct smap *);
+
 /* Receives a batch of packets from rxq 'queue_id' of device 'dev'.
  * Applies ingress QoS policing and initializes packet fields.
  *
