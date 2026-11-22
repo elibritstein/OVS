@@ -99,6 +99,8 @@ netdev_dpdk_eth_cast(const struct netdev *netdev)
     return CONTAINER_OF(netdev, struct netdev_dpdk_eth, common.up);
 }
 
+bool netdev_dpdk_eth_reconfigure_needed(struct netdev *);
+
 /* Receives a batch of packets from rxq 'queue_id' of device 'dev'.
  * Applies ingress QoS policing and initializes packet fields.
  *

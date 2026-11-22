@@ -4508,6 +4508,61 @@ dpdk_rx_steer_unconfigure(struct netdev_dpdk_eth *dev)
      */
 }
 
+/* Updates the number of queues requested for 'dev' from its configuration.
+ * Returns true if rx-steering is to be tried. */
+static bool
+dpdk_eth_update_requested_queues(struct netdev_dpdk_eth *dev)
+    OVS_REQUIRES(dev->mutex)
+{
+    struct netdev_dpdk_common *common = &dev->common;
+    bool try_rx_steer = dev->requested_rx_steer_flags != 0;
+
+    common->requested_n_rxq = dev->user_n_rxq;
+    if (try_rx_steer) {
+        common->requested_n_rxq += 1;
+    }
+
+    return try_rx_steer;
+}
+
+/* Returns true if the Ethernet device 'dev' is not configured as requested. */
+static bool
+dpdk_eth_reconfigure_needed(struct netdev_dpdk_eth *dev, bool pending_reset)
+    OVS_REQUIRES(dev->mutex)
+{
+    struct netdev_dpdk_common *common = &dev->common;
+    struct netdev *netdev = &common->up;
+
+    return !(netdev->n_txq == common->requested_n_txq
+             && netdev->n_rxq == common->requested_n_rxq
+             && dev->rx_steer_flags == dev->requested_rx_steer_flags
+             && common->mtu == common->requested_mtu
+             && dev->lsc_interrupt_mode == dev->requested_lsc_interrupt_mode
+             && dev->rxq_size == dev->requested_rxq_size
+             && dev->txq_size == dev->requested_txq_size
+             && eth_addr_equals(common->hwaddr, dev->requested_hwaddr)
+             && common->socket_id == common->requested_socket_id
+             && dev->started && !pending_reset);
+}
+
+/* Returns true if reconfiguring 'netdev' would change the Ethernet device. */
+bool
+netdev_dpdk_eth_reconfigure_needed(struct netdev *netdev)
+{
+    struct netdev_dpdk_eth *dev = netdev_dpdk_eth_cast(netdev);
+    bool pending_reset;
+    bool needed;
+
+    ovs_mutex_lock(&dev->mutex);
+    dpdk_eth_update_requested_queues(dev);
+    atomic_read_relaxed(&netdev_dpdk_pending_reset[dev->port_id],
+                        &pending_reset);
+    needed = dpdk_eth_reconfigure_needed(dev, pending_reset);
+    ovs_mutex_unlock(&dev->mutex);
+
+    return needed;
+}
+
 static int
 netdev_dpdk_eth_reconfigure(struct netdev *netdev)
 {
@@ -4520,27 +4575,13 @@ netdev_dpdk_eth_reconfigure(struct netdev *netdev)
 
     ovs_mutex_lock(&dev->mutex);
 
-    try_rx_steer = dev->requested_rx_steer_flags != 0;
-    common->requested_n_rxq = dev->user_n_rxq;
-    if (try_rx_steer) {
-        common->requested_n_rxq += 1;
-    }
+    try_rx_steer = dpdk_eth_update_requested_queues(dev);
 
     atomic_read_relaxed(&netdev_dpdk_pending_reset[dev->port_id],
                         &pending_reset);
 
-    if (netdev->n_txq == common->requested_n_txq
-        && netdev->n_rxq == common->requested_n_rxq
-        && dev->rx_steer_flags == dev->requested_rx_steer_flags
-        && common->mtu == common->requested_mtu
-        && dev->lsc_interrupt_mode == dev->requested_lsc_interrupt_mode
-        && dev->rxq_size == dev->requested_rxq_size
-        && dev->txq_size == dev->requested_txq_size
-        && eth_addr_equals(common->hwaddr, dev->requested_hwaddr)
-        && common->socket_id == common->requested_socket_id
-        && dev->started && !pending_reset) {
+    if (!dpdk_eth_reconfigure_needed(dev, pending_reset)) {
         /* Reconfiguration is unnecessary */
-
         goto out;
     }
 
