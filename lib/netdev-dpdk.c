@@ -335,6 +335,10 @@ check_link_status(struct netdev_dpdk_eth *dev)
 {
     struct rte_eth_link link;
 
+    if (!rte_eth_dev_is_valid_port(dev->port_id)) {
+        return;
+    }
+
     if (rte_eth_link_get_nowait(dev->port_id, &link) < 0) {
         VLOG_DBG_RL(&rl,
                     "Failed to retrieve link status for port "DPDK_PORT_ID_FMT,
@@ -2857,7 +2861,8 @@ netdev_dpdk_eth_get_speed(const struct netdev *netdev, uint32_t *current,
 
     ovs_mutex_lock(&dev->mutex);
     link = dev->link;
-    diag = rte_eth_dev_info_get(dev->port_id, &dev_info);
+    diag = rte_eth_dev_is_valid_port(dev->port_id)
+           ? rte_eth_dev_info_get(dev->port_id, &dev_info) : -ENODEV;
     ovs_mutex_unlock(&dev->mutex);
 
     *current = link.link_speed != RTE_ETH_SPEED_NUM_UNKNOWN
