@@ -125,7 +125,6 @@ struct netdev_dpdk_common {
 
         int mtu;
         int socket_id;
-        int buf_size;
         /* DPDK-ETH hardware offload features,
          * from the enum set 'dpdk_hw_ol_features'. */
         uint32_t hw_ol_features;

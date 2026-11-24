@@ -623,7 +623,6 @@ dpdk_eth_dev_init(struct netdev_dpdk_eth *dev)
     OVS_REQUIRES(dev->mutex)
 {
     struct netdev_dpdk_common *common = &dev->common;
-    struct rte_pktmbuf_pool_private *mbp_priv;
     struct netdev *netdev = &common->up;
     struct rte_eth_dev_info info;
     struct rte_ether_addr eth_addr;
@@ -780,8 +779,6 @@ dpdk_eth_dev_init(struct netdev_dpdk_eth *dev)
         memset(&dev->link, 0, sizeof dev->link);
     }
 
-    mbp_priv = rte_mempool_get_priv(common->dpdk_mp->mp);
-    common->buf_size = mbp_priv->mbuf_data_room_size - RTE_PKTMBUF_HEADROOM;
     return 0;
 }
 
