@@ -255,8 +255,8 @@ void netdev_dpdk_mbuf_dump(const char *prefix, const char *message,
 void netdev_dpdk_common_vlog_rl(enum vlog_level, const char *format, ...)
     OVS_PRINTF_FORMAT(2, 3);
 
-size_t netdev_dpdk_common_copy_batch_to_mbuf(struct netdev_dpdk_common *,
-                                      struct dp_packet_batch *);
+size_t netdev_dpdk_common_copy_batch_to_mbuf(struct dpdk_mp *,
+                                             struct dp_packet_batch *);
 
 static inline void
 netdev_dpdk_batch_init_packet_fields(struct dp_packet_batch *batch)
@@ -484,7 +484,7 @@ netdev_dpdk_filter_packet_len(struct netdev_dpdk_common *common,
 
 static inline size_t
 netdev_dpdk_common_send(struct netdev_dpdk_common *common,
-                        struct dp_packet_batch *batch,
+                        struct dpdk_mp *dmp, struct dp_packet_batch *batch,
                         struct netdev_dpdk_sw_stats *stats)
 {
     struct rte_mbuf **pkts = (struct rte_mbuf **) batch->packets;
@@ -504,7 +504,7 @@ netdev_dpdk_common_send(struct netdev_dpdk_common *common,
 
     /* Copy dp-packets to mbufs. */
     if (OVS_UNLIKELY(need_copy)) {
-        cnt = netdev_dpdk_common_copy_batch_to_mbuf(common, batch);
+        cnt = netdev_dpdk_common_copy_batch_to_mbuf(dmp, batch);
         stats->tx_failure_drops += pkt_cnt - cnt;
         pkt_cnt = cnt;
     }

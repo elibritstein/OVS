@@ -2057,7 +2057,7 @@ netdev_dpdk_vhost_send(struct netdev *netdev, int qid,
         rte_spinlock_lock(&common->tx_q[qid].tx_lock);
     }
 
-    cnt = netdev_dpdk_common_send(common, batch, &stats);
+    cnt = netdev_dpdk_common_send(common, common->dpdk_mp, batch, &stats);
     dropped = batch_cnt - cnt;
 
     pkts = (struct rte_mbuf **) batch->packets;
@@ -2142,7 +2142,7 @@ netdev_dpdk_eth_send(struct netdev *netdev, int qid,
         rte_spinlock_lock(&common->tx_q[qid].tx_lock);
     }
 
-    cnt = netdev_dpdk_common_send(common, batch, &stats);
+    cnt = netdev_dpdk_common_send(common, common->dpdk_mp, batch, &stats);
 
     dropped = netdev_dpdk_eth_tx_burst(dev, qid, pkts, cnt);
     stats.tx_failure_drops += dropped;
