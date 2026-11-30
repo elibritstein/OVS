@@ -839,12 +839,12 @@ dpdk_copy_dp_packet_to_mbuf(struct rte_mempool *mp, struct dp_packet *pkt_orig)
 }
 
 /* Replace packets in a 'batch' with their corresponding copies using
- * DPDK memory.
+ * DPDK memory from the mempool 'dmp'.
  *
  * Returns the number of good packets in the batch. */
 size_t
-netdev_dpdk_common_copy_batch_to_mbuf(struct netdev_dpdk_common *common,
-                               struct dp_packet_batch *batch)
+netdev_dpdk_common_copy_batch_to_mbuf(struct dpdk_mp *dmp,
+                                      struct dp_packet_batch *batch)
 {
     size_t i, size = dp_packet_batch_size(batch);
     struct dp_packet *packet;
@@ -855,7 +855,7 @@ netdev_dpdk_common_copy_batch_to_mbuf(struct netdev_dpdk_common *common,
         } else {
             struct dp_packet *pktcopy;
 
-            pktcopy = dpdk_copy_dp_packet_to_mbuf(common->dpdk_mp->mp, packet);
+            pktcopy = dpdk_copy_dp_packet_to_mbuf(dmp->mp, packet);
             if (pktcopy) {
                 dp_packet_batch_add(batch, pktcopy);
             }
