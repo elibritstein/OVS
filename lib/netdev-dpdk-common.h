@@ -264,8 +264,7 @@ void netdev_dpdk_extbuf_replace(struct dp_packet *, void *buf,
 struct rte_mbuf *dpdk_pktmbuf_alloc(struct rte_mempool *, uint32_t data_len);
 struct dp_packet *dpdk_copy_dp_packet_to_mbuf(struct rte_mempool *,
                                               struct dp_packet *);
-size_t dpdk_copy_batch_to_mbuf(struct netdev_dpdk_common *,
-                               struct dp_packet_batch *);
+size_t dpdk_copy_batch_to_mbuf(struct dpdk_mp *, struct dp_packet_batch *);
 
 static inline void
 netdev_dpdk_batch_init_packet_fields(struct dp_packet_batch *batch)
@@ -493,7 +492,7 @@ netdev_dpdk_filter_packet_len(struct netdev_dpdk_common *common,
 
 static inline size_t
 netdev_dpdk_common_send(struct netdev_dpdk_common *common,
-                        struct dp_packet_batch *batch,
+                        struct dpdk_mp *dmp, struct dp_packet_batch *batch,
                         struct netdev_dpdk_sw_stats *stats)
 {
     struct rte_mbuf **pkts = (struct rte_mbuf **) batch->packets;
@@ -513,7 +512,7 @@ netdev_dpdk_common_send(struct netdev_dpdk_common *common,
 
     /* Copy dp-packets to mbufs. */
     if (OVS_UNLIKELY(need_copy)) {
-        cnt = dpdk_copy_batch_to_mbuf(common, batch);
+        cnt = dpdk_copy_batch_to_mbuf(dmp, batch);
         stats->tx_failure_drops += pkt_cnt - cnt;
         pkt_cnt = cnt;
     }
