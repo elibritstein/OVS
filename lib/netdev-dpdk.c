@@ -4646,18 +4646,25 @@ retry:
 
     dev->started = false;
 
-    mp_cfg = (struct dpdk_mp_config) {
-        .name = common->up.name,
-        .mtu = common->requested_mtu,
-        .socket_id = common->requested_socket_id,
-        .n_rxq = common->requested_n_rxq,
-        .rxq_size = dev->requested_rxq_size,
-        .n_txq = common->requested_n_txq,
-        .txq_size = dev->requested_txq_size,
-    };
-    err = netdev_dpdk_mempool_configure(common, &mp_cfg);
-    if (err && err != EEXIST) {
-        goto out;
+    if (dev->no_queues) {
+        /* A no-queues port does not receive, and has no mempool. */
+        common->mtu = common->requested_mtu;
+        common->socket_id = common->requested_socket_id;
+        common->max_packet_len = MTU_TO_FRAME_LEN(common->mtu);
+    } else {
+        mp_cfg = (struct dpdk_mp_config) {
+            .name = common->up.name,
+            .mtu = common->requested_mtu,
+            .socket_id = common->requested_socket_id,
+            .n_rxq = common->requested_n_rxq,
+            .rxq_size = dev->requested_rxq_size,
+            .n_txq = common->requested_n_txq,
+            .txq_size = dev->requested_txq_size,
+        };
+        err = netdev_dpdk_mempool_configure(common, &mp_cfg);
+        if (err && err != EEXIST) {
+            goto out;
+        }
     }
 
     dev->lsc_interrupt_mode = dev->requested_lsc_interrupt_mode;
