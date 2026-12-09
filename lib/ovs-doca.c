@@ -388,6 +388,8 @@ ovs_doca_init__(void)
 
     RV_TEST(doca_flow_cfg_create(&cfg));
     RV_TEST(doca_flow_cfg_set_pipe_queues(cfg, OVS_DOCA_MAX_STEERING_QUEUES));
+    RV_TEST(doca_flow_cfg_set_resource_mode(cfg,
+                                            DOCA_FLOW_RESOURCE_MODE_PORT));
     RV_TEST(doca_flow_cfg_set_mode_args(cfg, "switch,hws,isolated,expert"));
     RV_TEST(doca_flow_cfg_set_queue_depth(cfg, OVS_DOCA_QUEUE_DEPTH));
     RV_TEST(doca_flow_cfg_set_cb_entry_process(cfg, ovs_doca_entry_process));
