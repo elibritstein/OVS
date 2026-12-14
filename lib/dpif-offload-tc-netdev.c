@@ -812,6 +812,7 @@ parse_tc_flower_to_attrs(struct tc_flower *flower,
                         TC_OFFLOADED_STATE_UNDEFINED);
     attrs->dp_layer = "tc";
     attrs->dp_extra_info = NULL;
+    attrs->cloned = false;
 }
 
 static int

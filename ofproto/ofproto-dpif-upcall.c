@@ -63,11 +63,14 @@ COVERAGE_DEFINE(revalidate_missing_dp_flow);
 COVERAGE_DEFINE(ukey_dp_change);
 COVERAGE_DEFINE(ukey_invalid_stat_reset);
 COVERAGE_DEFINE(ukey_replace_contention);
+COVERAGE_DEFINE(ukey_from_clone);
+COVERAGE_DEFINE(ukey_from_dp_flow);
 COVERAGE_DEFINE(upcall_flow_limit_grew);
 COVERAGE_DEFINE(upcall_flow_limit_hit);
 COVERAGE_DEFINE(upcall_flow_limit_kill);
 COVERAGE_DEFINE(upcall_flow_limit_reduced);
 COVERAGE_DEFINE(upcall_flow_limit_scaled);
+COVERAGE_DEFINE(upcall_ukey_clone_error);
 COVERAGE_DEFINE(upcall_ukey_contention);
 COVERAGE_DEFINE(upcall_ukey_replace);
 
@@ -361,6 +364,18 @@ struct ukey_op {
     struct dpif_op dop;           /* Flow operation. */
 };
 
+struct reval_context {
+    /* Optional output parameters. */
+    struct flow_wildcards *wc;
+    struct ofpbuf *odp_actions;
+    struct netflow **netflow;
+    struct xlate_cache *xcache;
+
+    /* Required output parameters. */
+    struct xlate_out xout;
+    struct flow flow;
+};
+
 static struct vlog_rate_limit rl = VLOG_RATE_LIMIT_INIT(1, 5);
 static struct ovs_list all_udpifs = OVS_LIST_INITIALIZER(&all_udpifs);
 
@@ -405,6 +420,9 @@ static void upcall_unixctl_resume(struct unixctl_conn *conn, int argc,
 static void upcall_unixctl_ofproto_detrace(struct unixctl_conn *, int argc,
                                            const char *argv[], void *aux);
 
+static int xlate_key(const struct udpif *udpif, const struct nlattr *key,
+                     unsigned int len, const struct dpif_flow_stats *push,
+                     struct reval_context *ctx);
 static struct udpif_key *ukey_create_from_upcall(struct upcall *,
                                                  struct flow_wildcards *);
 static int ukey_create_from_dpif_flow(const struct udpif *,
@@ -1890,13 +1908,19 @@ ukey_create_from_dpif_flow(const struct udpif *udpif,
                            const struct dpif_flow *flow,
                            struct udpif_key **ukey)
 {
+    uint64_t stub[DPIF_FLOW_BUFSIZE / 8];
+    struct xlate_out *xout = NULL;
+    bool recirc_ref_taken = false;
     struct dpif_flow full_flow;
+    uint32_t key_recirc_id = 0;
+    bool recirc_action = false;
+    struct reval_context ctx;
+    const struct nlattr *a;
     struct ofpbuf actions;
     uint64_t reval_seq;
-    uint64_t stub[DPIF_FLOW_BUFSIZE / 8];
-    const struct nlattr *a;
     unsigned int left;
     struct ofpbuf buf;
+    bool cloned;
     int err = 0;
 
     ofpbuf_use_stub(&buf, &stub, sizeof stub);
@@ -1908,7 +1932,7 @@ ukey_create_from_dpif_flow(const struct udpif *udpif,
                             flow->ufid_present ? &flow->ufid : NULL,
                             flow->pmd_id, &buf, &full_flow);
         if (err) {
-            goto out;
+            goto err_out;
         }
         flow = &full_flow;
     }
@@ -1916,19 +1940,59 @@ ukey_create_from_dpif_flow(const struct udpif *udpif,
     /* Check the flow actions for recirculation action.  As recirculation
      * relies on OVS userspace internal state, we need to delete all old
      * datapath flows with either a non-zero recirc_id in the key, or any
-     * recirculation actions upon OVS restart. */
+     * recirculation actions upon OVS restart.
+     * If the flow was created by cloning another flow without executing an
+     * upcall, recirculation is allowed and they must be referenced. */
+    cloned = flow->attrs.cloned;
+
     NL_ATTR_FOR_EACH (a, left, flow->key, flow->key_len) {
-        if (nl_attr_type(a) == OVS_KEY_ATTR_RECIRC_ID
-            && nl_attr_get_u32(a) != 0) {
-            err = EINVAL;
-            goto out;
+        if (nl_attr_type(a) == OVS_KEY_ATTR_RECIRC_ID) {
+            key_recirc_id = nl_attr_get_u32(a);
+            if (!key_recirc_id) {
+                break;
+            }
+
+            if (cloned) {
+                if (!recirc_id_node_find_and_ref(key_recirc_id)) {
+                    err = ENOLCK;
+                    goto err_out;
+                }
+
+                recirc_ref_taken = true;
+                break;
+            } else {
+                err = EINVAL;
+                goto err_out;
+            }
         }
     }
+
     NL_ATTR_FOR_EACH (a, left, flow->actions, flow->actions_len) {
         if (nl_attr_type(a) == OVS_ACTION_ATTR_RECIRC) {
+            recirc_action = true;
+            if (cloned) {
+                break;
+            }
+
             err = EINVAL;
-            goto out;
+            goto err_out;
         }
+    }
+
+    /* Create recirculation references, if needed. */
+    if (cloned && recirc_action) {
+        memset(&ctx, 0, sizeof ctx);
+        err = xlate_key(udpif, flow->key, flow->key_len, NULL, &ctx);
+        if (err) {
+            static struct vlog_rate_limit rll = VLOG_RATE_LIMIT_INIT(1, 5);
+
+            VLOG_DBG_RL(&rll, "xlate_key(clone) failed (%s)!",
+                        ovs_strerror(err));
+            err = ENOLCK;
+            goto err_out;
+        }
+
+        xout = &ctx.xout;
     }
 
     reval_seq = seq_read(udpif->reval_seq) - 1; /* Ensure revalidation. */
@@ -1936,9 +2000,23 @@ ukey_create_from_dpif_flow(const struct udpif *udpif,
     *ukey = ukey_create__(flow->key, flow->key_len,
                           flow->mask, flow->mask_len, flow->ufid_present,
                           &flow->ufid, flow->pmd_id, &actions,
-                          reval_seq, flow->stats.used, 0, NULL);
+                          reval_seq, flow->stats.used, key_recirc_id, xout);
+    xlate_out_uninit(xout);
 
-out:
+    if (cloned) {
+        COVERAGE_INC(ukey_from_clone);
+    } else {
+        COVERAGE_INC(ukey_from_dp_flow);
+    }
+
+    ofpbuf_uninit(&buf);
+    return 0;
+
+err_out:
+    if (recirc_ref_taken) {
+        recirc_free_id(key_recirc_id);
+    }
+
     ofpbuf_uninit(&buf);
     return err;
 }
@@ -2219,18 +2297,6 @@ should_revalidate(const struct udpif *udpif, const struct udpif_key *ukey,
     return false;
 }
 
-struct reval_context {
-    /* Optional output parameters */
-    struct flow_wildcards *wc;
-    struct ofpbuf *odp_actions;
-    struct netflow **netflow;
-    struct xlate_cache *xcache;
-
-    /* Required output parameters */
-    struct xlate_out xout;
-    struct flow flow;
-};
-
 /* Translates 'key' into a flow, populating 'ctx' as it goes along.
  *
  * Returns 0 on success, otherwise a positive errno value.
@@ -2238,12 +2304,14 @@ struct reval_context {
  * The caller is responsible for uninitializing ctx->xout on success.
  */
 static int
-xlate_key(struct udpif *udpif, const struct nlattr *key, unsigned int len,
-          const struct dpif_flow_stats *push, struct reval_context *ctx)
+xlate_key(const struct udpif *udpif, const struct nlattr *key,
+          unsigned int len, const struct dpif_flow_stats *push,
+          struct reval_context *ctx)
 {
+    struct dpif_flow_stats local_push;
     struct ofproto_dpif *ofproto;
-    ofp_port_t ofp_in_port;
     enum odp_key_fitness fitness;
+    ofp_port_t ofp_in_port;
     struct xlate_in xin;
     int error;
 
@@ -2256,6 +2324,12 @@ xlate_key(struct udpif *udpif, const struct nlattr *key, unsigned int len,
                          ctx->netflow, &ofp_in_port, NULL);
     if (error) {
         return error;
+    }
+
+    if (!push) {
+        memset(&local_push, 0, sizeof local_push);
+        local_push.tcp_flags = ntohs(ctx->flow.tcp_flags);
+        push = &local_push;
     }
 
     xlate_in_init(&xin, ofproto, ofproto_dpif_get_tables_version(ofproto),
@@ -2910,7 +2984,12 @@ revalidate(struct revalidator *revalidator)
                      * processing it.*/
                     COVERAGE_INC(upcall_ukey_contention);
                 } else {
-                    log_unexpected_flow(f, error);
+                    if (error == ENOLCK) {
+                        COVERAGE_INC(upcall_ukey_clone_error);
+                    } else {
+                        log_unexpected_flow(f, error);
+                    }
+
                     if (error != ENOENT) {
                         delete_op_init__(udpif, &ops[n_ops++], f);
                     }

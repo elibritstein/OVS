@@ -1139,6 +1139,7 @@ dummy_flow_stats(const struct dpif_offload *offload_, struct netdev *netdev,
         attrs->dp_layer = off_flow->actions ? "dummy" : "ovs";
         attrs->dp_extra_info = NULL;
         attrs->offloaded = true;
+        attrs->cloned = false;
     }
     ovs_mutex_unlock(&port->port_mutex);
 
