@@ -609,6 +609,12 @@ dummy_offload_hw_post_process(const struct dpif_offload *offload_,
 
         if (flow_mark == off_flow->mark) {
             pmd_data = dummy_find_flow_pmd_data(port, off_flow, pmd_id);
+            if (!pmd_data) {
+                HMAP_FOR_EACH (pmd_data, node, &off_flow->pmd_id_map) {
+                    break;
+                }
+            }
+
             if (pmd_data) {
                 flow_reference = pmd_data->flow_reference;
             }
