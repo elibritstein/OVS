@@ -517,6 +517,7 @@ struct dpif_flow_detailed_stats {
 
 struct dpif_flow_attrs {
     bool offloaded;            /* True if flow is offloaded to HW. */
+    bool cloned;               /* True if flow was cloned from another flow. */
     const char *dp_layer;      /* DP layer the flow is handled in. */
     const char *dp_extra_info; /* Extra information provided by DP. */
 };

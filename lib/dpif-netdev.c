@@ -2728,6 +2728,7 @@ dp_netdev_flow_to_dpif_flow(const struct dp_netdev *dp,
 
     get_dpif_flow_status(dp, netdev_flow, &flow->stats, &flow->attrs);
     flow->attrs.dp_extra_info = netdev_flow->dp_extra_info;
+    flow->attrs.cloned = false;
 }
 
 static int

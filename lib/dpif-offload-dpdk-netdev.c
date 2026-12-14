@@ -2362,6 +2362,7 @@ dpdk_netdev_flow_get(struct netdev *netdev, struct match *match OVS_UNUSED,
     int ret = 0;
 
     attrs->dp_extra_info = NULL;
+    attrs->cloned = false;
 
     rte_flow_data = ufid_to_rte_flow_data_find(netdev, ufid);
     if (!rte_flow_data || !rte_flow_data->rte_flow ||
