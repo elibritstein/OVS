@@ -931,6 +931,129 @@ rx_offload_pipe_abort:0
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 
+AT_SETUP([dpif-netdev - full hw offload - alt actions - foreign pmd clone - dummy-pmd])
+OVS_VSWITCHD_START(
+  [add-port br0 p1 -- \
+   add-port br0 p2 -- \
+   set interface br0 options:tx_pcap=br0.pcap -- \
+   set interface p1 type=dummy-pmd ofport_request=1 options:ifindex=1100 \
+     options:n_rxq=2 other_config:pmd-rxq-affinity="0:0,1:1" -- \
+   set interface p2 type=dummy-pmd ofport_request=2 options:ifindex=1200 \
+     options:tx_pcap=p2.pcap -- \
+   set Open_vSwitch . other_config:pmd-cpu-mask=0x7 -- \
+   set bridge br0 datapath-type=dummy other-config:datapath-id=1234 \
+     fail-mode=secure], [], [], [--dummy-numa="0,0,0,0,1,1,1,1"])
+AT_CHECK([ovs-appctl vlog/set dpif:file:dbg dpif_netdev:file:dbg \
+          dpif_offload_dummy:file:dbg])
+
+AT_CHECK([ovs-vsctl set Open_vSwitch . other_config:hw-offload=true])
+OVS_WAIT_UNTIL([grep "Flow HW offload is enabled" ovs-vswitchd.log])
+
+AT_CHECK([ovs-ofctl del-flows br0])
+AT_CHECK([ovs-ofctl add-flow br0 in_port=1,actions=p2,LOCAL])
+
+packet="\
+  eth_src=00:06:07:08:09:0a,eth_dst=00:01:02:03:04:05,\
+  udp,ip_src=127.0.0.1,ip_dst=127.0.0.1,nw_ttl=64,\
+  udp_src=54392,udp_dst=5201"
+packet_hex=$(ovs-ofctl compose-packet --bare "${packet}")
+
+# Inject first packet on rxq 0 (PMD 0): installs and offloads flow on PMD 0.
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 --qid 0 $packet_hex], [0])
+OVS_WAIT_UNTIL([grep "succeed to add netdev flow" ovs-vswitchd.log])
+
+# Inject second packet on rxq 1 (PMD 1): hits HW mark on foreign PMD 1 and
+# clones the flow onto PMD 1 without executing an upcall.
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 --qid 1 $packet_hex], [0])
+OVS_WAIT_UNTIL([ovs-appctl dpctl/dump-flows -m | grep -q ",cloned"])
+
+# Trigger revalidation so the revalidator creates a ukey for the cloned flow,
+# then warp 1s and revalidate again so thread-local coverage counters flush.
+AT_CHECK([ovs-appctl revalidator/wait])
+ovs-appctl time/stop
+AT_CHECK([ovs-appctl time/warp 1000], [0], [ignore])
+AT_CHECK([ovs-appctl revalidator/wait])
+AT_CHECK([ovs-appctl coverage/read-counter ukey_from_clone], [0], [dnl
+1
+])
+AT_CHECK([ovs-appctl coverage/read-counter upcall_ukey_clone_error], [0], [dnl
+0
+])
+
+# Inject third packet on rxq 1 (PMD 1): hits PMD 1's own cloned flow directly.
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 --qid 1 $packet_hex], [0])
+
+# Verify all 3 packets were delivered to both p2 and br0.
+OVS_WAIT_UNTIL([test $(ovs-pcap p2.pcap | grep -c "$packet_hex") -eq 3])
+OVS_WAIT_UNTIL([test $(ovs-pcap br0.pcap | grep -c "$packet_hex") -eq 3])
+
+# Expire both PMD flows and verify HW rule is cleanly deleted.
+ovs-appctl time/warp 15000
+ovs-appctl revalidator/wait
+OVS_WAIT_UNTIL([grep "succeed to delete netdev flow" ovs-vswitchd.log])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
+AT_SETUP([dpif-netdev - partial hw offload - foreign pmd clone with recirc - dummy-pmd])
+OVS_VSWITCHD_START(
+  [add-port br0 p1 -- \
+   add-port br0 p2 -- \
+   set interface p1 type=dummy-pmd ofport_request=1 options:ifindex=1100 \
+     options:n_rxq=2 other_config:pmd-rxq-affinity="0:0,1:1" -- \
+   set interface p2 type=dummy-pmd ofport_request=2 options:ifindex=1200 \
+     options:tx_pcap=p2.pcap -- \
+   set Open_vSwitch . other_config:pmd-cpu-mask=0x7 -- \
+   set bridge br0 datapath-type=dummy other-config:datapath-id=1234 \
+     fail-mode=secure], [], [], [--dummy-numa="0,0,0,0,1,1,1,1"])
+AT_CHECK([ovs-appctl vlog/set dpif:file:dbg dpif_netdev:file:dbg \
+          dpif_offload_dummy:file:dbg])
+
+AT_CHECK([ovs-vsctl set Open_vSwitch . other_config:hw-offload=true])
+OVS_WAIT_UNTIL([grep "Flow HW offload is enabled" ovs-vswitchd.log])
+
+AT_CHECK([ovs-ofctl del-flows br0])
+AT_CHECK([ovs-ofctl add-flow br0 "table=0,in_port=1,ip,actions=ct(table=1)"])
+AT_CHECK([ovs-ofctl add-flow br0 "table=1,in_port=1,ip,actions=p2"])
+
+packet="\
+  eth_src=00:06:07:08:09:0a,eth_dst=00:01:02:03:04:05,\
+  udp,ip_src=127.0.0.1,ip_dst=127.0.0.1,nw_ttl=64,\
+  udp_src=54392,udp_dst=5201"
+packet_hex=$(ovs-ofctl compose-packet --bare "${packet}")
+
+# Inject first packet on rxq 0 (PMD 0): installs recirculating flow on PMD 0.
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 --qid 0 $packet_hex], [0])
+OVS_WAIT_UNTIL([grep "succeed to add netdev flow" ovs-vswitchd.log])
+
+# Inject second packet on rxq 1 (PMD 1): hits HW mark on foreign PMD 1 and
+# clones the recirculating flow onto PMD 1.
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 --qid 1 $packet_hex], [0])
+OVS_WAIT_UNTIL([ovs-appctl dpctl/dump-flows -m | grep -q ",cloned"])
+
+# Trigger revalidation: ukey_create_from_dpif_flow() must translate the cloned
+# recirculating flow via xlate_key() and keep it without error.
+AT_CHECK([ovs-appctl revalidator/wait])
+ovs-appctl time/stop
+AT_CHECK([ovs-appctl time/warp 1000], [0], [ignore])
+AT_CHECK([ovs-appctl revalidator/wait])
+AT_CHECK([ovs-appctl coverage/read-counter ukey_from_clone], [0], [dnl
+1
+])
+AT_CHECK([ovs-appctl coverage/read-counter upcall_ukey_clone_error], [0], [dnl
+0
+])
+
+OVS_WAIT_UNTIL([test $(ovs-pcap p2.pcap | grep -c "$packet_hex") -eq 2])
+
+# Expire flows and verify clean teardown of recirc references and HW offload.
+ovs-appctl time/warp 15000
+ovs-appctl revalidator/wait
+OVS_WAIT_UNTIL([grep "succeed to delete netdev flow" ovs-vswitchd.log])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
 AT_SETUP([dpif-netdev - full hw offload - tunnel entropy - dummy-pmd])
 OVS_VSWITCHD_START(
   [add-br br1 -- set bridge br1 datapath-type=dummy -- \

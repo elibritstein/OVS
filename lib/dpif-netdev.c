@@ -2728,7 +2728,7 @@ dp_netdev_flow_to_dpif_flow(const struct dp_netdev *dp,
 
     get_dpif_flow_status(dp, netdev_flow, &flow->stats, &flow->attrs);
     flow->attrs.dp_extra_info = netdev_flow->dp_extra_info;
-    flow->attrs.cloned = false;
+    flow->attrs.cloned = netdev_flow->cloned;
 }
 
 static int
@@ -3136,7 +3136,7 @@ static struct dp_netdev_flow *
 dp_netdev_flow_add(struct dp_netdev_pmd_thread *pmd,
                    struct match *match, const ovs_u128 *ufid,
                    const struct nlattr *actions, size_t actions_len,
-                   odp_port_t orig_in_port)
+                   odp_port_t orig_in_port, bool cloned)
     OVS_REQUIRES(pmd->flow_mutex)
 {
     struct ds extra_info = DS_EMPTY_INITIALIZER;
@@ -3173,6 +3173,7 @@ dp_netdev_flow_add(struct dp_netdev_pmd_thread *pmd,
     atomic_init(&flow->offload_queue_depth, 0);
     flow->batch = NULL;
     flow->orig_in_port = orig_in_port;
+    flow->cloned = cloned;
     *CONST_CAST(unsigned *, &flow->pmd_id) = pmd->core_id;
     *CONST_CAST(struct flow *, &flow->flow) = match->flow;
     *CONST_CAST(ovs_u128 *, &flow->ufid) = *ufid;
@@ -3195,6 +3196,10 @@ dp_netdev_flow_add(struct dp_netdev_pmd_thread *pmd,
                       count_1bits(flow->cr.mask->mf.map.bits[unit]));
     }
     ds_put_char(&extra_info, ')');
+    if (cloned) {
+        ds_put_cstr(&extra_info, ",cloned");
+    }
+
     flow->dp_extra_info = ds_steal_cstr(&extra_info);
     ds_destroy(&extra_info);
 
@@ -3240,7 +3245,8 @@ flow_put_on_pmd(struct dp_netdev_pmd_thread *pmd,
     if (put->flags & DPIF_FP_CREATE) {
         if (!netdev_flow) {
             dp_netdev_flow_add(pmd, match, ufid,
-                               put->actions, put->actions_len, ODPP_NONE);
+                               put->actions, put->actions_len, ODPP_NONE,
+                               false);
         } else {
             error = EEXIST;
         }
@@ -7350,8 +7356,45 @@ smc_lookup_single(struct dp_netdev_pmd_thread *pmd,
     return NULL;
 }
 
+static void
+dp_netdev_flow_clone(struct dp_netdev_pmd_thread *pmd,
+                     struct dp_netdev_flow **pflow)
+    OVS_EXCLUDED(pmd->flow_mutex)
+{
+    struct dp_netdev_flow *orig = *pflow;
+    struct dp_netdev_actions *actions;
+    struct dp_netdev_flow *flow;
+    struct match match;
+
+    flow = dp_netdev_pmd_find_flow(pmd, &orig->ufid, NULL, 0);
+    if (flow) {
+        *pflow = flow;
+        return;
+    }
+
+    ovs_mutex_lock(&pmd->flow_mutex);
+    flow = dp_netdev_pmd_find_flow(pmd, &orig->ufid, NULL, 0);
+    if (flow) {
+        goto unlock;
+    }
+
+    memset(&match, 0, sizeof match);
+    match.flow = orig->flow;
+    miniflow_expand(&orig->cr.mask->mf, &match.wc.masks);
+    match.wc.masks.in_port.odp_port = ODPP_NONE;
+
+    actions = dp_netdev_flow_get_actions(orig);
+    flow = dp_netdev_flow_add(pmd, &match, &orig->ufid,
+                              actions->actions, actions->size,
+                              orig->orig_in_port, true);
+
+unlock:
+    ovs_mutex_unlock(&pmd->flow_mutex);
+    *pflow = flow;
+}
+
 static inline int
-dp_netdev_hw_flow(const struct dp_netdev_pmd_thread *pmd,
+dp_netdev_hw_flow(struct dp_netdev_pmd_thread *pmd,
                   struct dp_packet *packet,
                   struct dp_netdev_actions **alt_actions_,
                   struct dp_netdev_flow **flow)
@@ -7384,6 +7427,10 @@ dp_netdev_hw_flow(const struct dp_netdev_pmd_thread *pmd,
     }
 
     *flow = flow_reference;
+    if (*flow && (*flow)->pmd_id != pmd->core_id) {
+        dp_netdev_flow_clone(pmd, flow);
+    }
+
     *alt_actions_ = ALIGNED_CAST(struct dp_netdev_actions *, alt_actions);
     return 0;
 }
@@ -7644,7 +7691,8 @@ handle_packet_upcall(struct dp_netdev_pmd_thread *pmd,
         if (OVS_LIKELY(!netdev_flow)) {
             netdev_flow = dp_netdev_flow_add(pmd, &match, &ufid,
                                              add_actions->data,
-                                             add_actions->size, orig_in_port);
+                                             add_actions->size, orig_in_port,
+                                             false);
         }
         ovs_mutex_unlock(&pmd->flow_mutex);
         uint32_t hash = dp_netdev_flow_hash(&netdev_flow->ufid);
